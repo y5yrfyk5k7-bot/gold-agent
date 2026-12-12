@@ -38,6 +38,7 @@ SYMBOLS = {
     "مؤشر الدولار": ("DX-Y.NYB", 0.4),
     "عائد سندات 10 سنوات": ("^TNX", 2.0),
     "صندوق GLD": ("GLD", 0.6),
+    "البيتكوين": ("BTC-USD", 2.0),
 }
 
 # مصادر الأخبار
@@ -49,6 +50,9 @@ NEWS_QUERIES = [
     "Federal Reserve interest rates",
     "US inflation CPI",
     "gold ETF holdings",
+    "Bitcoin price",
+    "Bitcoin ETF",
+    "crypto regulation SEC",
 ]
 EXTRA_FEEDS = [
     "https://www.federalreserve.gov/feeds/press_all.xml",
@@ -119,11 +123,12 @@ def triage(items):
         return []
     listing = "\n".join(f"{i}. {it['title']}" for i, it in enumerate(items))
     prompt = (
-        "أنت محلل أسواق. هذه عناوين أخبار جديدة. حدد فقط ما قد يحرك سعر الذهب فعليًا "
+        "أنت محلل أسواق. هذه عناوين أخبار جديدة. حدد فقط ما قد يحرك سعر الذهب أو البيتكوين فعليًا "
         "(قرارات الفائدة، بيانات التضخم والوظائف، مشتريات البنوك المركزية، توترات جيوسياسية كبرى، "
-        "حركة قوية في الدولار أو العوائد أو صناديق الذهب). تجاهل المكرر والضجيج والمقالات العامة.\n"
+        "حركة قوية في الدولار أو العوائد أو صناديق الذهب أو صناديق البيتكوين، قرارات تنظيمية كبرى للعملات الرقمية). "
+        "تجاهل المكرر والضجيج والمقالات العامة.\n"
         "أعد JSON فقط بدون أي نص آخر، قائمة عناصر بالشكل:\n"
-        '[{"i": رقم_العنوان, "summary": "جملة عربية قصيرة", "impact": "صاعد|هابط|غير واضح"}]\n'
+        '[{"i": رقم_العنوان, "asset": "ذهب|بيتكوين|كلاهما", "summary": "جملة عربية قصيرة", "impact": "صاعد|هابط|غير واضح"}]\n'
         "وإن لم يكن هناك شيء مهم أعد [].\n\n" + listing
     )
     resp = client.messages.create(
@@ -160,7 +165,7 @@ def check_news(state):
                 it = batch[int(r["i"])]
             except (KeyError, ValueError, IndexError):
                 continue
-            send(f"📰 {r.get('summary', it['title'])}\nالأثر: {r.get('impact', 'غير واضح')}\n{it['link']}")
+            send(f"📰 [{r.get('asset', 'ذهب')}] {r.get('summary', it['title'])}\nالأثر: {r.get('impact', 'غير واضح')}\n{it['link']}")
 
 
 def main():
