@@ -73,12 +73,23 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False)
 
 
+SEND_FAILED = False
+
+
 def send(text):
-    requests.post(
-        f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-        data={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": True},
-        timeout=20,
-    )
+    global SEND_FAILED
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+            data={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": True},
+            timeout=20,
+        )
+        if not r.ok:
+            SEND_FAILED = True
+            print("TELEGRAM ERROR:", r.status_code, r.text)
+    except Exception as e:
+        SEND_FAILED = True
+        print("TELEGRAM ERROR:", e)
 
 
 def check_prices(state):
@@ -259,10 +270,14 @@ def main():
     state = load_state()
     # وضع التشغيل مرة واحدة (GitHub Actions): ينفذ دورة واحدة ثم ينتهي
     if os.environ.get("RUN_ONCE") == "1":
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            send("✅ تشغيل يدوي: الوكيل يعمل والاتصال بتلغرام سليم")
         check_prices(state)
         check_technicals(state)
         check_news(state)
         save_state(state)
+        if SEND_FAILED:
+            raise SystemExit("فشل إرسال رسالة تلغرام، راجع سطر TELEGRAM ERROR أعلاه")
         return
     send("✅ وكيل الذهب بدأ العمل")
     while True:
