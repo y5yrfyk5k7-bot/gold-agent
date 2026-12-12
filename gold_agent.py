@@ -19,6 +19,7 @@ import time
 import urllib.parse
 
 import feedparser
+import pandas as pd
 import requests
 import yfinance as yf
 from anthropic import Anthropic
@@ -98,6 +99,92 @@ def check_prices(state):
             state["ref"][sym] = price
 
 
+# المؤشرات الفنية (على الشمعة اليومية المغلقة)
+TECH_SYMBOLS = {
+    "الذهب": "GC=F",
+    "البيتكوين": "BTC-USD",
+}
+RSI_OVER, RSI_UNDER = 70, 30
+
+
+def _rsi(close, n=14):
+    d = close.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    down = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+    return 100 - 100 / (1 + up / down)
+
+
+def check_technicals(state):
+    tech = state.setdefault("tech", {})
+    for name, sym in TECH_SYMBOLS.items():
+        try:
+            df = yf.Ticker(sym).history(period="2y", interval="1d")
+            if df.empty:
+                continue
+            # نستبعد شمعة اليوم الجارية لتجنب الإشارات المتقلبة خلال اليوم
+            if df.index[-1].date() == pd.Timestamp.now(tz=df.index.tz).date():
+                df = df.iloc[:-1]
+            close = df["Close"].dropna()
+            if len(close) < 210:
+                continue
+        except Exception as e:
+            print("tech error", sym, e)
+            continue
+
+        price = float(close.iloc[-1])
+        rsi = float(_rsi(close).iloc[-1])
+        sma50 = close.rolling(50).mean()
+        sma200 = close.rolling(200).mean()
+        macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+        macd_sig = macd.ewm(span=9, adjust=False).mean()
+        hi20 = float(close.iloc[-21:-1].max())
+        lo20 = float(close.iloc[-21:-1].min())
+
+        cur = {
+            "ma": "above" if sma50.iloc[-1] > sma200.iloc[-1] else "below",
+            "macd": "above" if macd.iloc[-1] > macd_sig.iloc[-1] else "below",
+            "brk": "up" if price > hi20 else "down" if price < lo20 else "none",
+        }
+        prev = tech.get(sym)
+        zone = (prev or {}).get("rsi_zone", "neutral")
+        msgs = []
+
+        if rsi >= RSI_OVER and zone != "over":
+            zone = "over"
+            msgs.append(f"RSI = {rsi:.0f}: منطقة تشبع شرائي (قد يسبق تصحيحًا)")
+        elif rsi <= RSI_UNDER and zone != "under":
+            zone = "under"
+            msgs.append(f"RSI = {rsi:.0f}: منطقة تشبع بيعي (قد يسبق ارتدادًا)")
+        elif 35 < rsi < 65:
+            zone = "neutral"
+
+        if prev:
+            if cur["ma"] != prev["ma"]:
+                if cur["ma"] == "above":
+                    msgs.append("تقاطع صاعد: المتوسط 50 تجاوز المتوسط 200 (Golden Cross)")
+                else:
+                    msgs.append("تقاطع هابط: المتوسط 50 نزل تحت المتوسط 200 (Death Cross)")
+            if cur["macd"] != prev["macd"]:
+                msgs.append(
+                    "تقاطع MACD صاعد" if cur["macd"] == "above" else "تقاطع MACD هابط"
+                )
+            if cur["brk"] != prev["brk"] and cur["brk"] != "none":
+                if cur["brk"] == "up":
+                    msgs.append(f"كسر أعلى مستوى في 20 يومًا ({hi20:,.2f})")
+                else:
+                    msgs.append(f"كسر أدنى مستوى في 20 يومًا ({lo20:,.2f})")
+        else:
+            msgs = []  # أول تشغيل: نسجل الحالة فقط بدون تنبيه
+
+        tech[sym] = {**cur, "rsi_zone": zone}
+        if msgs:
+            send(
+                f"📊 {name} ({price:,.2f})\n"
+                + "\n".join("• " + m for m in msgs)
+                + "\nإشارة فنية على الشمعة اليومية، وليست توصية."
+            )
+
+
 def fetch_news():
     items = []
     urls = [
@@ -173,6 +260,7 @@ def main():
     # وضع التشغيل مرة واحدة (GitHub Actions): ينفذ دورة واحدة ثم ينتهي
     if os.environ.get("RUN_ONCE") == "1":
         check_prices(state)
+        check_technicals(state)
         check_news(state)
         save_state(state)
         return
@@ -180,6 +268,7 @@ def main():
     while True:
         try:
             check_prices(state)
+            check_technicals(state)
             check_news(state)
             save_state(state)
         except Exception as e:
