@@ -234,7 +234,7 @@ def triage(items):
         max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
-    text = resp.content[0].text.strip()
+    text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
     text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.M).strip()
     try:
         return json.loads(text)
@@ -274,7 +274,10 @@ def main():
             send("✅ تشغيل يدوي: الوكيل يعمل والاتصال بتلغرام سليم")
         check_prices(state)
         check_technicals(state)
-        check_news(state)
+        try:
+            check_news(state)
+        except Exception as e:
+            print("NEWS ERROR:", e)
         save_state(state)
         if SEND_FAILED:
             raise SystemExit("فشل إرسال رسالة تلغرام، راجع سطر TELEGRAM ERROR أعلاه")
@@ -284,7 +287,10 @@ def main():
         try:
             check_prices(state)
             check_technicals(state)
-            check_news(state)
+            try:
+                check_news(state)
+            except Exception as e:
+                print("NEWS ERROR:", e)
             save_state(state)
         except Exception as e:
             print("loop error", e)
