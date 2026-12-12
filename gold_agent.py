@@ -196,6 +196,82 @@ def check_technicals(state):
             )
 
 
+# مستويات الدعم والمقاومة للذهب
+LEVELS_SYMBOL = ("الذهب", "GC=F")
+NEAR_PCT = 0.2            # التنبيه عندما يقترب السعر من مستوى بهذه النسبة (%)
+DAILY_SUMMARY_UTC_HOUR = 2  # 06:00 بتوقيت دبي
+
+
+def compute_levels():
+    name, sym = LEVELS_SYMBOL
+    df = yf.Ticker(sym).history(period="1y", interval="1d")
+    if df.empty:
+        return None
+    if df.index[-1].date() == pd.Timestamp.now(tz=df.index.tz).date():
+        df = df.iloc[:-1]  # نستبعد شمعة اليوم الجارية
+    if len(df) < 60:
+        return None
+    h, l, c = float(df["High"].iloc[-1]), float(df["Low"].iloc[-1]), float(df["Close"].iloc[-1])
+    pp = (h + l + c) / 3
+    close = df["Close"]
+    levels = {
+        "مقاومة 2 (R2)": pp + (h - l),
+        "مقاومة 1 (R1)": 2 * pp - l,
+        "المحور (Pivot)": pp,
+        "دعم 1 (S1)": 2 * pp - h,
+        "دعم 2 (S2)": pp - (h - l),
+        "أعلى 20 يومًا": float(df["High"].iloc[-20:].max()),
+        "أدنى 20 يومًا": float(df["Low"].iloc[-20:].min()),
+        "أعلى 50 يومًا": float(df["High"].iloc[-50:].max()),
+        "أدنى 50 يومًا": float(df["Low"].iloc[-50:].min()),
+    }
+    if len(close) >= 200:
+        levels["المتوسط 200"] = float(close.rolling(200).mean().iloc[-1])
+    levels["المتوسط 50"] = float(close.rolling(50).mean().iloc[-1])
+    return levels, str(df.index[-1].date())
+
+
+def check_levels(state):
+    try:
+        res = compute_levels()
+        price = float(yf.Ticker(LEVELS_SYMBOL[1]).fast_info["last_price"])
+    except Exception as e:
+        print("levels error", e)
+        return
+    if not res:
+        return
+    levels, candle_date = res
+    name = LEVELS_SYMBOL[0]
+    st = state.setdefault("levels", {"summary_date": "", "hit": [], "hit_date": ""})
+    now = pd.Timestamp.now(tz="UTC")
+    today = str(now.date())
+
+    ordered = sorted(levels.items(), key=lambda kv: -kv[1])
+
+    # ملخص يومي واحد
+    if st["summary_date"] != today and now.hour >= DAILY_SUMMARY_UTC_HOUR:
+        above = [(n, v) for n, v in ordered if v > price]
+        below = [(n, v) for n, v in ordered if v <= price]
+        lines = [f"🗺 مستويات {name} (السعر الآن {price:,.2f})", "", "فوق السعر (مناطق مقاومة):"]
+        lines += [f"• {n}: {v:,.2f}" for n, v in reversed(above[-4:])] or ["• لا يوجد قريب"]
+        lines += ["", "تحت السعر (مناطق دعم):"]
+        lines += [f"• {n}: {v:,.2f}" for n, v in below[:4]] or ["• لا يوجد قريب"]
+        lines += ["", f"محسوبة من إغلاق {candle_date}. مستويات مرجعية وليست توصية شراء أو بيع."]
+        send("\n".join(lines))
+        st["summary_date"] = today
+
+    # تنبيه الاقتراب (مرة لكل مستوى يوميًا)
+    if st["hit_date"] != today:
+        st["hit"], st["hit_date"] = [], today
+    for n, v in ordered:
+        if n in st["hit"]:
+            continue
+        if abs(price - v) / v * 100 <= NEAR_PCT:
+            side = "قريب من مقاومة" if v >= price else "قريب من دعم"
+            send(f"📍 {name} {price:,.2f}: {side} «{n}» عند {v:,.2f}\nقد يتفاعل السعر هنا، وليست توصية.")
+            st["hit"].append(n)
+
+
 def fetch_news():
     items = []
     urls = [
@@ -274,6 +350,7 @@ def main():
             send("✅ تشغيل يدوي: الوكيل يعمل والاتصال بتلغرام سليم")
         check_prices(state)
         check_technicals(state)
+        check_levels(state)
         try:
             check_news(state)
         except Exception as e:
@@ -287,6 +364,7 @@ def main():
         try:
             check_prices(state)
             check_technicals(state)
+            check_levels(state)
             try:
                 check_news(state)
             except Exception as e:
